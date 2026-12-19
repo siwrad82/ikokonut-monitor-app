@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Monitor Ikokonut</title>
+  <style>
+    body { font-family: Arial, sans-serif; background: #f4fbf4; margin: 0; padding: 16px; }
+    h1 { color: #2e7d32; text-align: center; margin-bottom: 0; }
+    .status { text-align: center; font-size: 13px; color: #666; }
+    .kartu { background: white; border-radius: 8px; padding: 12px; margin: 10px 0; }
+    .besar { font-size: 22px; font-weight: bold; color: #2e7d32; }
+    .item { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #eee; }
+    .transaksi { padding: 8px 0; border-bottom: 1px solid #eee; font-size: 14px; }
+  </style>
+  <script src="auth.js"></script>
+</head>
+<body>
+  <h1>Monitor Ikokonut</h1>
+  <p class="status" id="status">Menghubungkan...</p>
+
+  <div class="kartu">Transaksi hari ini: <span class="besar" id="jumlah">0</span></div>
+  <div class="kartu">Total penjualan hari ini: Rp <span class="besar" id="total">0</span></div>
+
+  <div class="kartu">
+    <b>Terjual per produk</b>
+    <div id="produk"></div>
+  </div>
+
+  <div class="kartu">
+    <b>Transaksi terbaru</b>
+    <div id="daftar"></div>
+  </div>
+
+  <script>
+    // @ts-nocheck
+    const DB_URL = "https://ikokonut-default-rtdb.asia-southeast1.firebasedatabase.app";
+    let sumber = null;
+
+    function tampilStatus(teks) {
+      document.getElementById("status").textContent = teks;
+    }
+
+    async function tampil() {
+      const token = await getIdToken();
+      if (!token) {
+        tampilStatus("Belum login. Masukkan email dan password di layar.");
+        return;
+      }
+
+      const res = await fetch(DB_URL + "/transaksi.json?auth=" + token);
+      if (!res.ok) {
+        tampilStatus("Data tidak bisa diambil. Periksa login atau koneksi.");
+        return;
+      }
+      const data = (await res.json()) || {};
+      const semua = Object.values(data);
+
+      const hari = new Date().toLocaleDateString("id-ID");
+      const hariIniList = semua.filter(function (t) { return t.tanggal === hari; });
+
+      let total = 0;
+      const perProduk = {};
+      hariIniList.forEach(function (t) {
+        total = total + t.total;
+        t.items.forEach(function (item) {
+          perProduk[item.nama] = (perProduk[item.nama] || 0) + item.jumlah;
+        });
+      });
+
+      document.getElementById("jumlah").textContent = hariIniList.length;
+      document.getElementById("total").textContent = total;
+
+      let produkHtml = "";
+      Object.keys(perProduk).forEach(function (nama) {
+        produkHtml += '<div class="item"><span>' + nama + '</span><span>' + perProduk[nama] + ' porsi</span></div>';
+      });
+      document.getElementById("produk").innerHTML = produkHtml || "<p>Belum ada penjualan hari ini.</p>";
+
+      let terbaruHtml = "";
+      semua.slice().reverse().slice(0, 10).forEach(function (t) {
+        const daftarItem = t.items.map(function (i) { return i.nama + " x" + i.jumlah; }).join(", ");
+        terbaruHtml += '<div class="transaksi">' + t.tanggal + " " + t.waktu + "<br>" + daftarItem +
+          "<br><b>Rp " + t.total + "</b></div>";
+      });
+      document.getElementById("daftar").innerHTML = terbaruHtml || "<p>Belum ada transaksi.</p>";
+    }
+
+    // Mendengarkan perubahan data. Jika putus, koneksi dibuka ulang.
+    async function mulaiRealtime() {
+      const token = await getIdToken();
+      if (!token) {
+        setTimeout(mulaiRealtime, 2000);
+        return;
+      }
+
+      if (sumber) sumber.close();
+      sumber = new EventSource(DB_URL + "/transaksi.json?auth=" + token);
+
+      sumber.onopen = function () {
+        tampilStatus("Terhubung (real-time)");
+      };
+      sumber.onerror = function () {
+        tampilStatus("Koneksi terputus, mencoba lagi...");
+        sumber.close();
+        setTimeout(mulaiRealtime, 5000);
+      };
+      sumber.addEventListener("put", tampil);
+      sumber.addEventListener("patch", tampil);
+
+      tampil();
+    }
+
+    mulaiRealtime();
+  </script>
+</body>
+</html>
